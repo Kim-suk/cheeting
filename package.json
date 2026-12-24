@@ -1,0 +1,10 @@
+{
+  "name": "realtime-chat",
+  "private": true,
+  "scripts": {
+    "start": "concurrently --kill-others --names frontend,backend \"npm --prefix frontend run dev\" \"cd backend && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
