@@ -5,6 +5,16 @@ import ImageAttachments, { isImage, useImageAttachments } from "./ImageAttachmen
 
 const EMOJIS = [":)", "<3", "*", "!", "^_^", ":D", ";)", ":P"];
 
+function gifSearchError(response) {
+  if (response?.status === 503 && response.data?.detail === "GIF search is not configured") {
+    return "서버에 GIPHY API 키가 설정되지 않았습니다. 관리자에게 문의해 주세요.";
+  }
+  if (response?.status === 401) return "로그인 후 다시 검색해 주세요.";
+  if (response?.status === 429) return "GIF 검색 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.";
+  if (response?.data?.detail === "GIPHY rejected the API key") return "GIPHY API 키 인증에 실패했습니다.";
+  return "GIF를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+}
+
 function PlusIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -87,19 +97,20 @@ export default function ChatInput({ onSend, disabled, roomRef, socketConnected }
 
     const query = gifQuery.trim() || "welcome";
     const controller = new AbortController();
+    setIsGifLoading(true);
+    setGifError("");
     const timer = window.setTimeout(async () => {
-      setIsGifLoading(true);
-      setGifError("");
       try {
         const { data } = await client.get("/upload/gifs", {
           params: { q: query },
           signal: controller.signal
         });
-        setGifResults(Array.isArray(data.data) ? data.data : []);
+        if (controller.signal.aborted) return;
+        const results = Array.isArray(data.data) ? data.data : [];
+        setGifResults(results.filter(gif => gif?.images?.original?.url));
       } catch (error) {
         if (!controller.signal.aborted) {
-          const detail = error.response?.data?.detail;
-          setGifError(typeof detail === "string" ? detail : "GIF search could not be completed.");
+          setGifError(gifSearchError(error.response));
           setGifResults([]);
         }
       } finally {
@@ -184,22 +195,28 @@ export default function ChatInput({ onSend, disabled, roomRef, socketConnected }
 
   async function handleGifSelect(gif) {
     const gifUrl = gif?.images?.original?.url;
-    if (!gifUrl || locked || hasImages) {
+    if (!gifUrl || locked || busy.current || hasImages) {
       return;
     }
-    if (import.meta.env.DEV) {
-      console.debug("[ChatInput] send GIF", {
-        gifId: gif.id,
-        gifUrl
-      });
+    busy.current = true;
+    setIsUploading(true);
+    setUploadError("");
+    try {
+      const confirmed = await onSend({
+        content: content.trim() || null,
+        message_type: "image",
+        image_url: gifUrl
+      }, { retry: false });
+      if (confirmed) {
+        setContent("");
+        setShowGifPicker(false);
+      } else {
+        setUploadError("GIF 전송을 확인하지 못했습니다. 채팅 연결을 확인해 주세요.");
+      }
+    } finally {
+      busy.current = false;
+      setIsUploading(false);
     }
-    await onSend({
-      content: content.trim() || null,
-      message_type: "image",
-      image_url: gifUrl
-    });
-    setContent("");
-    setShowGifPicker(false);
   }
 
   function insertEmoji(emoji) {
@@ -268,6 +285,8 @@ export default function ChatInput({ onSend, disabled, roomRef, socketConnected }
               <input
                 className="gif-search-input"
                 value={gifQuery}
+                maxLength={200}
+                onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}
                 onChange={(event) => setGifQuery(event.target.value)}
                 placeholder="Search for a GIF"
                 autoFocus
@@ -280,9 +299,11 @@ export default function ChatInput({ onSend, disabled, roomRef, socketConnected }
                     key={gif.id}
                     className="gif-result-button"
                     type="button"
+                    disabled={locked}
                     onClick={() => handleGifSelect(gif)}
                   >
-                    <img src={gif.images.fixed_height.url} alt={gif.title || "GIF"} loading="lazy" />
+                    <img src={gif.images.fixed_height_small?.url || gif.images.fixed_height?.url || gif.images.original.url}
+                      alt={gif.title || "GIF"} loading="lazy" />
                   </button>
                 ))}
                 {!isGifLoading && !gifError && !gifResults.length && (
