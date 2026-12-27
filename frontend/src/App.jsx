@@ -51,20 +51,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    if (window.location.pathname !== "/login") return;
+    const params = new URLSearchParams(window.location.hash.slice(1));
     const token = params.get("token");
+    if (!token) return;
 
-    if (token) {
+    window.history.replaceState(null, "", "/login");
+    const expected = sessionStorage.getItem("oauth_state");
+    sessionStorage.removeItem("oauth_state");
+    if (expected && expected === params.get("state")) {
       setToken(token);
-      params.delete("token");
-
-      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params}` : ""}`;
-      window.history.replaceState(window.history.state || null, "", nextUrl);
-
-      setRoute({
-        pathname: window.location.pathname,
-        state: window.history.state || null
-      });
+    } else {
+      setRoute({ pathname: "/login", state: { message: "Please restart social login in this tab." } });
     }
   }, []);
 

@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Request
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -14,23 +16,24 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 settings = get_settings()
 
 
-def _resolve_request_backend_url(request: Request) -> str:
-    return (settings.backend_url or str(request.base_url)).rstrip("/")
+def _login_url(token: str, state: str) -> str:
+    fragment = urlencode({"token": token, "state": state})
+    return f"{settings.frontend_url}/login#{fragment}"
 
 
 @router.get("/google")
-async def google_login(request: Request) -> dict:
-    return {"auth_url": AuthService.build_google_auth_url(_resolve_request_backend_url(request))}
+async def google_login() -> dict:
+    return {"auth_url": AuthService.build_google_auth_url()}
 
 
 @router.get("/kakao")
-async def kakao_login(request: Request) -> dict:
-    return {"auth_url": AuthService.build_kakao_auth_url(_resolve_request_backend_url(request))}
+async def kakao_login() -> dict:
+    return {"auth_url": AuthService.build_kakao_auth_url()}
 
 
 @router.get("/naver")
-async def naver_login(request: Request) -> dict:
-    return {"auth_url": AuthService.build_naver_auth_url(_resolve_request_backend_url(request))}
+async def naver_login() -> dict:
+    return {"auth_url": AuthService.build_naver_auth_url()}
 
 
 @router.post("/signup", response_model=TokenResponse)
@@ -51,45 +54,39 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
 
 
 @router.get("/google/callback", response_model=AuthCallbackResponse)
-async def google_callback(code: str, request: Request, db: Session = Depends(get_db)) -> AuthCallbackResponse:
-    _, token = await AuthService.authenticate_with_google(db, code, _resolve_request_backend_url(request))
-    redirect_url = f"{settings.frontend_url}/login?token={token}"
-    return AuthCallbackResponse(access_token=token, redirect_url=redirect_url)
+async def google_callback(code: str, state: str, db: Session = Depends(get_db)) -> AuthCallbackResponse:
+    _, token = await AuthService.authenticate_with_google(db, code, state)
+    return AuthCallbackResponse(access_token=token, redirect_url=_login_url(token, state))
 
 
 @router.get("/google/redirect")
-async def google_callback_redirect(code: str, request: Request, db: Session = Depends(get_db)) -> RedirectResponse:
-    _, token = await AuthService.authenticate_with_google(db, code, _resolve_request_backend_url(request))
-    redirect_url = f"{settings.frontend_url}/login?token={token}"
-    return RedirectResponse(url=redirect_url)
+async def google_callback_redirect(code: str, state: str, db: Session = Depends(get_db)) -> RedirectResponse:
+    _, token = await AuthService.authenticate_with_google(db, code, state)
+    return RedirectResponse(url=_login_url(token, state), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/kakao/callback", response_model=AuthCallbackResponse)
-async def kakao_callback(code: str, request: Request, db: Session = Depends(get_db)) -> AuthCallbackResponse:
-    _, token = await AuthService.authenticate_with_kakao(db, code, _resolve_request_backend_url(request))
-    redirect_url = f"{settings.frontend_url}/login?token={token}"
-    return AuthCallbackResponse(access_token=token, redirect_url=redirect_url)
+async def kakao_callback(code: str, state: str, db: Session = Depends(get_db)) -> AuthCallbackResponse:
+    _, token = await AuthService.authenticate_with_kakao(db, code, state)
+    return AuthCallbackResponse(access_token=token, redirect_url=_login_url(token, state))
 
 
 @router.get("/kakao/redirect")
-async def kakao_callback_redirect(code: str, request: Request, db: Session = Depends(get_db)) -> RedirectResponse:
-    _, token = await AuthService.authenticate_with_kakao(db, code, _resolve_request_backend_url(request))
-    redirect_url = f"{settings.frontend_url}/login?token={token}"
-    return RedirectResponse(url=redirect_url)
+async def kakao_callback_redirect(code: str, state: str, db: Session = Depends(get_db)) -> RedirectResponse:
+    _, token = await AuthService.authenticate_with_kakao(db, code, state)
+    return RedirectResponse(url=_login_url(token, state), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/naver/callback", response_model=AuthCallbackResponse)
-async def naver_callback(code: str, state: str, request: Request, db: Session = Depends(get_db)) -> AuthCallbackResponse:
-    _, token = await AuthService.authenticate_with_naver(db, code, state, _resolve_request_backend_url(request))
-    redirect_url = f"{settings.frontend_url}/login?token={token}"
-    return AuthCallbackResponse(access_token=token, redirect_url=redirect_url)
+async def naver_callback(code: str, state: str, db: Session = Depends(get_db)) -> AuthCallbackResponse:
+    _, token = await AuthService.authenticate_with_naver(db, code, state)
+    return AuthCallbackResponse(access_token=token, redirect_url=_login_url(token, state))
 
 
 @router.get("/naver/redirect")
-async def naver_callback_redirect(code: str, state: str, request: Request, db: Session = Depends(get_db)) -> RedirectResponse:
-    _, token = await AuthService.authenticate_with_naver(db, code, state, _resolve_request_backend_url(request))
-    redirect_url = f"{settings.frontend_url}/login?token={token}"
-    return RedirectResponse(url=redirect_url)
+async def naver_callback_redirect(code: str, state: str, db: Session = Depends(get_db)) -> RedirectResponse:
+    _, token = await AuthService.authenticate_with_naver(db, code, state)
+    return RedirectResponse(url=_login_url(token, state), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/me", response_model=UserResponse)

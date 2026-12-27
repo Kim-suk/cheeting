@@ -24,10 +24,6 @@ settings = get_settings()
 
 class AuthService:
     @staticmethod
-    def _resolve_backend_url(backend_url: str | None = None) -> str:
-        return (backend_url or settings.backend_url).rstrip("/")
-
-    @staticmethod
     def list_users(db: Session, current_user_id: int) -> list[User]:
         hidden_record = select(HiddenUser.id).where(
             HiddenUser.user_id == current_user_id,
@@ -158,8 +154,12 @@ class AuthService:
         profile_image: str | None,
     ) -> tuple[User, str]:
         user = db.scalar(select(User).where(User.oauth_provider == oauth_provider, User.oauth_id == oauth_id))
-        if not user and email:
-            user = db.scalar(select(User).where(User.email == email))
+        if email:
+            owner = db.scalar(select(User).where(User.email == email))
+            if owner and owner != user:
+                raise HTTPException(409, "Email already registered. Use the original sign-in method.")
+        if user and not user.is_active:
+            raise HTTPException(403, "Inactive account")
 
         if not user:
             user = User(
@@ -222,16 +222,14 @@ class AuthService:
         return AuthService._create_token_response(user)
 
     @staticmethod
-    def build_google_auth_url(backend_url: str | None = None) -> str:
+    def build_google_auth_url() -> str:
         if not settings.google_client_id:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Google OAuth is not configured")
 
-        resolved_google_redirect_uri = settings.google_redirect_uri or (
-            f"{AuthService._resolve_backend_url(backend_url)}{settings.api_v1_prefix}/auth/google/redirect"
-        )
         params = {
+            "state": AuthService._build_state_token("google"),
             "client_id": settings.google_client_id,
-            "redirect_uri": resolved_google_redirect_uri,
+            "redirect_uri": settings.resolved_google_redirect_uri,
             "response_type": "code",
             "scope": "openid email profile",
             "access_type": "offline",
@@ -240,53 +238,46 @@ class AuthService:
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
 
     @staticmethod
-    def build_kakao_auth_url(backend_url: str | None = None) -> str:
+    def build_kakao_auth_url() -> str:
         if not settings.kakao_client_id:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Kakao OAuth is not configured")
 
-        resolved_kakao_redirect_uri = settings.kakao_redirect_uri or (
-            f"{AuthService._resolve_backend_url(backend_url)}{settings.api_v1_prefix}/auth/kakao/redirect"
-        )
         params = {
+            "state": AuthService._build_state_token("kakao"),
             "client_id": settings.kakao_client_id,
-            "redirect_uri": resolved_kakao_redirect_uri,
+            "redirect_uri": settings.resolved_kakao_redirect_uri,
             "response_type": "code",
         }
         return "https://kauth.kakao.com/oauth/authorize?" + urlencode(params)
 
     @staticmethod
-    def build_naver_auth_url(backend_url: str | None = None) -> str:
+    def build_naver_auth_url() -> str:
         if not settings.naver_client_id:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Naver OAuth is not configured")
 
-        resolved_naver_redirect_uri = settings.naver_redirect_uri or (
-            f"{AuthService._resolve_backend_url(backend_url)}{settings.api_v1_prefix}/auth/naver/redirect"
-        )
         params = {
             "response_type": "code",
             "client_id": settings.naver_client_id,
-            "redirect_uri": resolved_naver_redirect_uri,
+            "redirect_uri": settings.resolved_naver_redirect_uri,
             "state": AuthService._build_state_token("naver"),
         }
         return "https://nid.naver.com/oauth2.0/authorize?" + urlencode(params)
 
     @staticmethod
-    async def authenticate_with_google(db: Session, code: str, backend_url: str | None = None) -> tuple[User, str]:
+    async def authenticate_with_google(db: Session, code: str, state: str) -> tuple[User, str]:
         if not code:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing Google authorization code")
         if not settings.google_client_id or not settings.google_client_secret:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Google OAuth is not configured")
 
-        resolved_google_redirect_uri = settings.google_redirect_uri or (
-            f"{AuthService._resolve_backend_url(backend_url)}{settings.api_v1_prefix}/auth/google/redirect"
-        )
+        AuthService._validate_state_token(state, "google")
         token_data = await AuthService._request_oauth_token(
             "https://oauth2.googleapis.com/token",
             data={
                 "code": code,
                 "client_id": settings.google_client_id,
                 "client_secret": settings.google_client_secret,
-                "redirect_uri": resolved_google_redirect_uri,
+                "redirect_uri": settings.resolved_google_redirect_uri,
                 "grant_type": "authorization_code",
             },
             error_message="Failed to authenticate with Google",
@@ -318,22 +309,20 @@ class AuthService:
         )
 
     @staticmethod
-    async def authenticate_with_kakao(db: Session, code: str, backend_url: str | None = None) -> tuple[User, str]:
+    async def authenticate_with_kakao(db: Session, code: str, state: str) -> tuple[User, str]:
         if not code:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing Kakao authorization code")
         if not settings.kakao_client_id or not settings.kakao_client_secret:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Kakao OAuth is not configured")
 
-        resolved_kakao_redirect_uri = settings.kakao_redirect_uri or (
-            f"{AuthService._resolve_backend_url(backend_url)}{settings.api_v1_prefix}/auth/kakao/redirect"
-        )
+        AuthService._validate_state_token(state, "kakao")
         token_data = await AuthService._request_oauth_token(
             "https://kauth.kakao.com/oauth/token",
             data={
                 "grant_type": "authorization_code",
                 "client_id": settings.kakao_client_id,
                 "client_secret": settings.kakao_client_secret,
-                "redirect_uri": resolved_kakao_redirect_uri,
+                "redirect_uri": settings.resolved_kakao_redirect_uri,
                 "code": code,
             },
             error_message="Failed to authenticate with Kakao",
@@ -368,7 +357,7 @@ class AuthService:
         )
 
     @staticmethod
-    async def authenticate_with_naver(db: Session, code: str, state: str, backend_url: str | None = None) -> tuple[User, str]:
+    async def authenticate_with_naver(db: Session, code: str, state: str) -> tuple[User, str]:
         if not code:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing Naver authorization code")
         if not settings.naver_client_id or not settings.naver_client_secret:
@@ -376,9 +365,6 @@ class AuthService:
 
         AuthService._validate_state_token(state, "naver")
 
-        resolved_naver_redirect_uri = settings.naver_redirect_uri or (
-            f"{AuthService._resolve_backend_url(backend_url)}{settings.api_v1_prefix}/auth/naver/redirect"
-        )
         token_data = await AuthService._request_oauth_token(
             "https://nid.naver.com/oauth2.0/token",
             data={
@@ -387,7 +373,7 @@ class AuthService:
                 "client_secret": settings.naver_client_secret,
                 "code": code,
                 "state": state,
-                "redirect_uri": resolved_naver_redirect_uri,
+                "redirect_uri": settings.resolved_naver_redirect_uri,
             },
             error_message="Failed to authenticate with Naver",
         )
@@ -421,9 +407,12 @@ class AuthService:
 
     @staticmethod
     def get_current_user(db: Session, token: str) -> User:
-        payload = decode_token(token)
+        try:
+            payload = decode_token(token)
+        except ValueError:
+            raise HTTPException(401, "Invalid credentials") from None
         user_id = payload.get("sub")
-        if not user_id:
+        if not user_id or not user_id.isdecimal():
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
         user = db.get(User, int(user_id))
         if not user:

@@ -25,17 +25,17 @@ export default function SignupPage({ onNavigate }) {
     setSuccessMessage("");
 
     if (!/\S+@\S+\.\S+/.test(form.email)) {
-      setError("올바른 이메일 주소를 입력해주세요.");
+      setError("Please enter a valid email address.");
       return;
     }
 
     if (!form.nickname.trim()) {
-      setError("닉네임을 입력해주세요.");
+      setError("Please enter a nickname.");
       return;
     }
 
     if (form.nickname.trim().length < 2) {
-      setError("닉네임은 2자 이상이어야 합니다.");
+      setError("Nickname must be at least 2 characters long.");
       return;
     }
 
@@ -46,7 +46,7 @@ export default function SignupPage({ onNavigate }) {
     }
 
     if (form.password !== form.confirmPassword) {
-      setError("비밀번호 확인이 일치하지 않습니다.");
+      setError("Passwords do not match.");
       return;
     }
 
@@ -59,19 +59,19 @@ export default function SignupPage({ onNavigate }) {
         password: form.password
       });
 
-      setSuccessMessage("회원가입이 완료되었습니다. 로그인 화면으로 이동합니다.");
+      setSuccessMessage("Sign up complete. Redirecting to the login page.");
 
       setTimeout(() => {
         onNavigate("/login", {
           replace: true,
           state: {
-            message: "회원가입이 완료되었습니다. 로그인해주세요.",
+            message: "Sign up complete. Please log in.",
             email: form.email.trim()
           }
         });
       }, 800);
     } catch (requestError) {
-      setError(getErrorMessage(requestError, "회원가입에 실패했습니다."));
+      setError(getErrorMessage(requestError, "Sign up failed."));
     } finally {
       setLoading(false);
     }
@@ -82,29 +82,29 @@ export default function SignupPage({ onNavigate }) {
       mode="signup"
       toggle={() => onNavigate("/login")}
       title="Sign Up"
-      subtitle="간단한 정보만 입력하고 대화 공간에 바로 참여해보세요."
+      subtitle="Enter a few details to join the chat right away."
       footer={
         <button className="auth-link-button" type="button" onClick={() => onNavigate("/login")}>
-          이미 계정이 있나요? 로그인
+          Already have an account? Log in
         </button>
       }
     >
       <form className="auth-form" onSubmit={handleSubmit}>
         <label className="auth-field">
-          <span>닉네임</span>
+          <span>Nickname</span>
           <input
             value={form.nickname}
             onChange={(event) => updateField("nickname", event.target.value)}
-            placeholder="어떻게 불러드릴까요?"
+            placeholder="What should we call you?"
             maxLength={50}
             required
           />
         </label>
 
-        <div className="auth-helper-text">2자 이상, 대화방에서 표시될 이름을 입력해주세요.</div>
+        <div className="auth-helper-text">At least 2 characters. This will be displayed in chat rooms.</div>
 
         <label className="auth-field">
-          <span>이메일</span>
+          <span>Email</span>
           <input
             value={form.email}
             onChange={(event) => updateField("email", event.target.value)}
@@ -116,11 +116,11 @@ export default function SignupPage({ onNavigate }) {
         </label>
 
         <label className="auth-field">
-          <span>비밀번호</span>
+          <span>Password</span>
           <input
             value={form.password}
             onChange={(event) => updateField("password", event.target.value)}
-            placeholder="8자 이상 32자 이하"
+            placeholder="8 to 32 characters"
             type="password"
             minLength={8}
             maxLength={MAX_PASSWORD_LENGTH}
@@ -129,11 +129,11 @@ export default function SignupPage({ onNavigate }) {
         </label>
 
         <label className="auth-field">
-          <span>비밀번호 확인</span>
+          <span>Confirm Password</span>
           <input
             value={form.confirmPassword}
             onChange={(event) => updateField("confirmPassword", event.target.value)}
-            placeholder="비밀번호를 다시 입력해주세요"
+            placeholder="Please re-enter your password"
             type="password"
             minLength={8}
             maxLength={MAX_PASSWORD_LENGTH}
@@ -145,7 +145,7 @@ export default function SignupPage({ onNavigate }) {
         {error && <div className="auth-error">{error}</div>}
 
         <button className="auth-submit-button" disabled={loading} type="submit">
-          {loading ? "계정 생성 중..." : "회원가입"}
+          {loading ? "Creating account..." : "Sign Up"}
         </button>
       </form>
     </AuthLayout>

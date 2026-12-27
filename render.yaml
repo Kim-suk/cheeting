@@ -12,38 +12,61 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.8
+
       - key: FRONTEND_URL
-        fromService:
-          type: web
-          name: realtime-chat-web
-          envVarKey: RENDER_EXTERNAL_URL
+        value: https://realtime-chat-web-2m1n.onrender.com
+
       - key: FRONTEND_EXTRA_URLS
-        value: ""
+        value: http://localhost:5173
+
       - key: BACKEND_URL
-        fromService:
-          type: web
-          name: realtime-chat-api
-          envVarKey: RENDER_EXTERNAL_URL
+        value: https://realtime-chat-api-roxp.onrender.com
+
+      - key: APP_ENV
+        value: production
+
+      - key: GIPHY_API_KEY
+        sync: false
+
       - key: DATABASE_URL
         sync: false
+
       - key: SECRET_KEY
         generateValue: true
+
       - key: GOOGLE_CLIENT_ID
         sync: false
+
       - key: GOOGLE_CLIENT_SECRET
         sync: false
+
+      - key: GOOGLE_REDIRECT_URI
+        value: https://realtime-chat-api-roxp.onrender.com/api/auth/google/redirect
+
       - key: KAKAO_CLIENT_ID
         sync: false
+
       - key: KAKAO_CLIENT_SECRET
         sync: false
+
+      - key: KAKAO_REDIRECT_URI
+        value: https://realtime-chat-api-roxp.onrender.com/api/auth/kakao/redirect
+
       - key: NAVER_CLIENT_ID
         sync: false
+
       - key: NAVER_CLIENT_SECRET
         sync: false
+
+      - key: NAVER_REDIRECT_URI
+        value: https://realtime-chat-api-roxp.onrender.com/api/auth/naver/redirect
+
       - key: SUPABASE_URL
         sync: false
+
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
+
       - key: SUPABASE_STORAGE_BUCKET
         value: chat-uploads
 
@@ -56,7 +79,8 @@ services:
     autoDeployTrigger: commit
     envVars:
       - key: VITE_BACKEND_URL
-        value: https://realtime-chat-api.onrender.com
+        value: https://realtime-chat-api-roxp.onrender.com
+
     routes:
       - type: rewrite
         source: /*

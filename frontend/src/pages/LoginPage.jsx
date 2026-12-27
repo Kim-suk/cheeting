@@ -76,6 +76,9 @@ export default function LoginPage({ onNavigate, onAuthenticated, routeState }) {
 
     try {
       const { auth_url: authUrl } = await authUrlFetchers[provider]();
+      const state = new URL(authUrl).searchParams.get("state");
+      if (!state) throw new Error("Missing OAuth state");
+      sessionStorage.setItem("oauth_state", state);
       window.location.href = authUrl;
     } catch (requestError) {
       setError(getErrorMessage(requestError, fallbackMessages[provider]));

@@ -1,6 +1,5 @@
 from pathlib import Path
 
-import redis
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -47,9 +46,9 @@ def on_startup() -> None:
                             SELECT 1
                             FROM pg_enum e
                             JOIN pg_type t ON e.enumtypid = t.oid
-                            WHERE t.typname = 'messagetype' AND e.enumlabel = 'file'
+                            WHERE t.typname = 'messagetype' AND e.enumlabel = 'FILE'
                         ) THEN
-                            ALTER TYPE messagetype ADD VALUE 'file';
+                            ALTER TYPE messagetype ADD VALUE IF NOT EXISTS 'FILE';
                         END IF;
                     END IF;
                 END
@@ -57,11 +56,6 @@ def on_startup() -> None:
                 """
             )
         )
-    try:
-        app.state.redis = redis.Redis.from_url(settings.redis_url, decode_responses=True)
-        app.state.redis.ping()
-    except redis.RedisError:
-        app.state.redis = None
 
 
 app.include_router(auth.router, prefix=settings.api_v1_prefix)

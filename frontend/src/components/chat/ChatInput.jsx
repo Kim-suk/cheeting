@@ -1,8 +1,8 @@
+import client from "../../api/client";
 import { useEffect, useRef, useState } from "react";
 import { uploadFile, uploadImage } from "../../api/upload";
 
 const EMOJIS = [":)", "<3", "*", "!", "^_^", ":D", ";)", ":P"];
-const GIPHY_API_KEY = "uKeNNSJeKHEn2W6Am07nfCWBDEpjhZrX";
 
 function PlusIcon() {
   return (
@@ -82,19 +82,15 @@ export default function ChatInput({ onSend, disabled }) {
       setIsGifLoading(true);
       setGifError("");
       try {
-        const response = await fetch(
-          `https://api.giphy.com/v1/gifs/search?api_key=${GIPHY_API_KEY}&q=${encodeURIComponent(query)}&limit=20`,
-          { signal: controller.signal }
-        );
-        if (!response.ok) {
-          throw new Error(`GIPHY request failed: ${response.status}`);
-        }
-        const data = await response.json();
+        const { data } = await client.get("/upload/gifs", {
+          params: { q: query },
+          signal: controller.signal
+        });
         setGifResults(Array.isArray(data.data) ? data.data : []);
       } catch (error) {
-        if (error.name !== "AbortError") {
+        if (!controller.signal.aborted) {
           console.error("GIF search failed", error);
-          setGifError("GIF search could not be completed.");
+          setGifError(error.response?.data?.detail || "GIF search could not be completed.");
           setGifResults([]);
         }
       } finally {
