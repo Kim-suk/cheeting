@@ -1,6 +1,6 @@
 import client from "./client";
 
-export async function uploadImage(file) {
+export async function uploadImage(file, signal) {
   const formData = new FormData();
   formData.append("file", file);
   if (import.meta.env.DEV) {
@@ -10,7 +10,7 @@ export async function uploadImage(file) {
       size: file?.size
     });
   }
-  const { data } = await client.post("/upload/image", formData);
+  const { data } = await client.post("/upload/image", formData, signal ? { signal, timeout: 60000 } : {});
   if (import.meta.env.DEV) {
     console.debug("[uploadImage] response", data);
   }

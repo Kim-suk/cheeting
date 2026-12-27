@@ -129,11 +129,13 @@ export default function ChatPage({ currentUser, onLogoutSuccess }) {
       return;
     }
 
+    let cancelled = false;
     async function loadRoom() {
       const [roomData, messageData] = await Promise.all([
         fetchRoom(activeRoomId),
         fetchMessages(activeRoomId)
       ]);
+      if (cancelled) return;
       setActiveRoom(roomData);
       setMessages(messageData.items);
       setMessageError("");
@@ -156,11 +158,12 @@ export default function ChatPage({ currentUser, onLogoutSuccess }) {
     }
 
     loadRoom().catch(() => {
-      setMessageError("Failed to load messages.");
+      if (!cancelled) setMessageError("Failed to load messages.");
     });
+    return () => { cancelled = true; };
   }, [activeRoomId]);
 
-  const { isConnected, send } = useChatSocket(activeRoomId, {
+  const { isConnected, send, sendImageAndWait } = useChatSocket(activeRoomId, {
     onMessage: (message) => {
       setMessages((current) => {
         const pendingIndex = current.findIndex(
@@ -230,7 +233,7 @@ export default function ChatPage({ currentUser, onLogoutSuccess }) {
   });
 
   useEffect(() => {
-    if (!activeRoomId || !messages.length || !user || !isConnected) {
+    if (!activeRoomId || activeRoom?.id !== activeRoomId || !messages.length || !user || !isConnected) {
       return;
     }
     const lastForeignMessage = [...messages].reverse().find((message) => message.sender_id !== user.id);
@@ -240,15 +243,35 @@ export default function ChatPage({ currentUser, onLogoutSuccess }) {
     if (send({ type: "read", message_id: lastForeignMessage.id })) {
       lastReadMessageIdRef.current = lastForeignMessage.id;
     }
-  }, [messages, activeRoomId, user, send, isConnected]);
+  }, [messages, activeRoom, activeRoomId, user, send, isConnected]);
 
-  async function handleSendMessage(payload) {
+  async function handleSendMessage(payload, attachment) {
     if (!activeRoomId || !user) {
-      return;
+      return false;
     }
     setMessageError("");
 
     const clientMessageId = `client-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    if (attachment) {
+      // After a lost echo, check the unique upload URL before retrying.
+      if (attachment.retry) {
+        const matches = item => item.sender_id === user.id && item.image_url === payload.image_url;
+        if (messages.some(matches)) return true;
+        const oldestLoaded = messages.find(item => Number.isInteger(item.id))?.id ?? 0;
+        let cursor = null;
+        do {
+          const page = await fetchMessages(activeRoomId, cursor);
+          if (attachment.signal.aborted) return false;
+          const stored = page.items.find(matches);
+          if (stored) {
+            setMessages(current => current.some(item => item.id === stored.id) ? current : [...current, stored]);
+            return true;
+          }
+          cursor = page.next_cursor;
+        } while (cursor && cursor > oldestLoaded);
+      }
+      return sendImageAndWait({ type: "message", client_message_id: clientMessageId, ...payload });
+    }
     const optimisticMessage = {
       id: clientMessageId,
       room_id: activeRoomId,
@@ -285,6 +308,7 @@ export default function ChatPage({ currentUser, onLogoutSuccess }) {
       setMessages((current) => current.filter((message) => message.client_message_id !== clientMessageId));
       setMessageError("Message could not be sent. Please reconnect.");
     }
+    return sent;
   }
 
   async function handleLogout() {
@@ -564,7 +588,9 @@ export default function ChatPage({ currentUser, onLogoutSuccess }) {
             onOpenSettings={handleOpenSettings}
           />
           <RoomPage
-            room={activeRoom}
+            room={activeRoom?.id === activeRoomId ? activeRoom : null}
+            onBack={() => setActiveRoomId(null)}
+            settingsOpen={isSettingsOpen}
             currentUser={user}
             messages={messages}
             socketConnected={isConnected}

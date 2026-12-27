@@ -1,6 +1,7 @@
 import client from "../../api/client";
 import { useEffect, useRef, useState } from "react";
-import { uploadFile, uploadImage } from "../../api/upload";
+import { uploadFile } from "../../api/upload";
+import ImageAttachments, { isImage, useImageAttachments } from "./ImageAttachments";
 
 const EMOJIS = [":)", "<3", "*", "!", "^_^", ":D", ";)", ":P"];
 
@@ -32,7 +33,7 @@ function FileIcon() {
   );
 }
 
-export default function ChatInput({ onSend, disabled }) {
+export default function ChatInput({ onSend, disabled, roomRef, socketConnected }) {
   const [content, setContent] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -45,6 +46,14 @@ export default function ChatInput({ onSend, disabled }) {
   const fileInputRef = useRef(null);
   const textInputRef = useRef(null);
   const gifPanelRef = useRef(null);
+  const busy = useRef(false);
+  const attachments = useImageAttachments({ roomRef, textInputRef, disabled, busy, setError: setUploadError });
+  const hasImages = attachments.images.length > 0;
+  const locked = disabled || isUploading;
+
+  useEffect(() => {
+    if (hasImages) setShowGifPicker(false);
+  }, [hasImages]);
 
   useEffect(() => {
     if (!showGifPicker) {
@@ -108,37 +117,29 @@ export default function ChatInput({ onSend, disabled }) {
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (!content.trim() || disabled) {
-      return;
-    }
+    if (disabled || busy.current || hasImages || !content.trim()) return;
     setUploadError("");
-    await onSend({ content: content.trim(), message_type: "text" });
-    setContent("");
+    if (await onSend({ content: content.trim(), message_type: "text" })) setContent("");
   }
 
-  async function sendImageFile(file) {
-    if (import.meta.env.DEV) {
-      console.debug("[ChatInput] preparing image upload", {
-        name: file.name,
-        type: file.type,
-        size: file.size
-      });
+  async function sendAttachments() {
+    if (locked || busy.current || !hasImages || !attachments.ready) return;
+    if (!socketConnected) {
+      setUploadError("채팅 연결을 확인한 후 다시 전송해 주세요.");
+      return;
     }
-
-    const uploadResult = await uploadImage(file);
-    const nextImageUrl = uploadResult.image_url || uploadResult.absolute_image_url;
-    if (import.meta.env.DEV) {
-      console.debug("[ChatInput] upload result", uploadResult);
-      console.debug("[ChatInput] final image_url", nextImageUrl);
+    busy.current = true;
+    setIsUploading(true);
+    setUploadError("");
+    setShowEmojiPicker(false);
+    try {
+      await attachments.sendImages(onSend, content.trim(), () => setContent(""));
+    } catch {
+      setUploadError("전송을 확인하지 못했습니다. 남은 이미지를 다시 전송해 주세요.");
+    } finally {
+      busy.current = false;
+      setIsUploading(false);
     }
-    if (!nextImageUrl) {
-      throw new Error("Missing image_url in upload response");
-    }
-    await onSend({
-      content: content.trim() || null,
-      message_type: "image",
-      image_url: nextImageUrl
-    });
   }
 
   async function sendAttachedFile(file) {
@@ -152,32 +153,38 @@ export default function ChatInput({ onSend, disabled }) {
   }
 
   async function handleAttachmentChange(event) {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!file || disabled) {
+    if (!files.length || disabled || busy.current) return;
+    const images = files.filter(isImage);
+    if (images.length) {
+      attachments.add(images);
+      if (images.length !== files.length) setUploadError("일반 파일은 이미지와 별도로 첨부해 주세요.");
+      return;
+    }
+    if (hasImages || files.length > 1) {
+      setUploadError("일반 파일은 한 번에 하나씩 별도로 첨부해 주세요.");
       return;
     }
 
+    busy.current = true;
     setUploadError("");
     setIsUploading(true);
     try {
-      if (file.type.startsWith("image/")) {
-        await sendImageFile(file);
-      } else {
-        await sendAttachedFile(file);
-      }
+      await sendAttachedFile(files[0]);
       setContent("");
     } catch (error) {
       console.error("Attachment upload failed", error);
       setUploadError("Attachment could not be uploaded.");
     } finally {
+      busy.current = false;
       setIsUploading(false);
     }
   }
 
   async function handleGifSelect(gif) {
     const gifUrl = gif?.images?.original?.url;
-    if (!gifUrl || disabled) {
+    if (!gifUrl || locked || hasImages) {
       return;
     }
     if (import.meta.env.DEV) {
@@ -217,99 +224,105 @@ export default function ChatInput({ onSend, disabled }) {
   }
 
   return (
-    <form className="chat-input-form" onSubmit={handleSubmit}>
-      <div className="chat-input-actions">
-        <button
-          className="chat-tool-button"
-          onClick={() => setShowGifPicker((current) => !current)}
-          type="button"
-          disabled={disabled}
-          title="GIF"
-          aria-label="Open GIF search"
-        >
-          <PlusIcon />
-        </button>
-        <button
-          className="chat-tool-button"
-          onClick={() => setShowEmojiPicker((current) => !current)}
-          type="button"
-          disabled={disabled}
-          title="Emoji"
-          aria-label="Open emoji picker"
-        >
-          <SmileIcon />
-        </button>
-        <button
-          className="chat-tool-button"
-          onClick={() => fileInputRef.current?.click()}
-          type="button"
-          disabled={disabled || isUploading}
-          title="Attach file"
-          aria-label="Attach file"
-        >
-          <FileIcon />
-        </button>
-        {showGifPicker && (
-          <div className="gif-picker" ref={gifPanelRef}>
-            <div className="gif-picker-header">
-              <strong>Search GIFs</strong>
-              <span>GIPHY</span>
+    <div className="chat-composer">
+      <ImageAttachments attachments={attachments} locked={locked} onAdd={() => fileInputRef.current?.click()} />
+      {uploadError && <div className="chat-upload-error" role="alert">{uploadError}</div>}
+      <form className="chat-input-form" onSubmit={handleSubmit}>
+        <div className="chat-input-actions">
+          <button
+            className="chat-tool-button"
+            onClick={() => setShowGifPicker((current) => !current)}
+            type="button"
+            disabled={locked || hasImages}
+            title="GIF"
+            aria-label="Open GIF search"
+          >
+            <PlusIcon />
+          </button>
+          <button
+            className="chat-tool-button"
+            onClick={() => setShowEmojiPicker((current) => !current)}
+            type="button"
+            disabled={locked}
+            title="Emoji"
+            aria-label="Open emoji picker"
+          >
+            <SmileIcon />
+          </button>
+          <button
+            className="chat-tool-button"
+            onClick={() => fileInputRef.current?.click()}
+            type="button"
+            disabled={locked}
+            title="Attach file"
+            aria-label="Attach file"
+          >
+            <FileIcon />
+          </button>
+          {showGifPicker && !hasImages && (
+            <div className="gif-picker" ref={gifPanelRef}>
+              <div className="gif-picker-header">
+                <strong>Search GIFs</strong>
+                <span>GIPHY</span>
+              </div>
+              <input
+                className="gif-search-input"
+                value={gifQuery}
+                onChange={(event) => setGifQuery(event.target.value)}
+                placeholder="Search for a GIF"
+                autoFocus
+              />
+              <div className="gif-results-grid">
+                {isGifLoading && <div className="gif-picker-state">Loading GIFs...</div>}
+                {!isGifLoading && gifError && <div className="gif-picker-state error">{gifError}</div>}
+                {!isGifLoading && !gifError && gifResults.map((gif) => (
+                  <button
+                    key={gif.id}
+                    className="gif-result-button"
+                    type="button"
+                    onClick={() => handleGifSelect(gif)}
+                  >
+                    <img src={gif.images.fixed_height.url} alt={gif.title || "GIF"} loading="lazy" />
+                  </button>
+                ))}
+                {!isGifLoading && !gifError && !gifResults.length && (
+                  <div className="gif-picker-state">No GIFs found.</div>
+                )}
+              </div>
             </div>
-            <input
-              className="gif-search-input"
-              value={gifQuery}
-              onChange={(event) => setGifQuery(event.target.value)}
-              placeholder="Search for a GIF"
-              autoFocus
-            />
-            <div className="gif-results-grid">
-              {isGifLoading && <div className="gif-picker-state">Loading GIFs...</div>}
-              {!isGifLoading && gifError && <div className="gif-picker-state error">{gifError}</div>}
-              {!isGifLoading && !gifError && gifResults.map((gif) => (
-                <button
-                  key={gif.id}
-                  className="gif-result-button"
-                  type="button"
-                  onClick={() => handleGifSelect(gif)}
-                >
-                  <img src={gif.images.fixed_height.url} alt={gif.title || "GIF"} loading="lazy" />
+          )}
+          {showEmojiPicker && (
+            <div className="emoji-picker">
+              {EMOJIS.map((emoji) => (
+                <button key={emoji} className="emoji-option" type="button" onClick={() => insertEmoji(emoji)}>
+                  {emoji}
                 </button>
               ))}
-              {!isGifLoading && !gifError && !gifResults.length && (
-                <div className="gif-picker-state">No GIFs found.</div>
-              )}
             </div>
-          </div>
-        )}
-        {showEmojiPicker && (
-          <div className="emoji-picker">
-            {EMOJIS.map((emoji) => (
-              <button key={emoji} className="emoji-option" type="button" onClick={() => insertEmoji(emoji)}>
-                {emoji}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-      <input
-        ref={textInputRef}
-        className="chat-input"
-        value={content}
-        onChange={(event) => setContent(event.target.value)}
-        placeholder="Write a message"
-        disabled={disabled}
-      />
-      <button className="send-button compact" type="submit" disabled={disabled || !content.trim()}>
-        Send
-      </button>
-      {uploadError && <div className="chat-upload-error">{uploadError}</div>}
-      <input
-        hidden
-        ref={fileInputRef}
-        type="file"
-        accept="image/*,.gif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.csv,.hwp,.hwpx"
-        onChange={handleAttachmentChange}
-      />
-    </form>
+          )}
+        </div>
+        <input
+          ref={textInputRef}
+          className="chat-input"
+          value={content}
+          onChange={(event) => setContent(event.target.value)}
+          placeholder="Write a message"
+          disabled={locked}
+        />
+        <button className="send-button compact" type={hasImages ? "button" : "submit"}
+          onClick={hasImages ? sendAttachments : undefined}
+          disabled={locked || (hasImages ? !attachments.ready : !content.trim())}>
+          {isUploading ? "전송 중" : "Send"}
+        </button>
+        <input
+          hidden
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={hasImages ? "image/*" : "image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.csv,.hwp,.hwpx"}
+          onChange={handleAttachmentChange}
+        />
+      </form>
+    </div>
   );
 }

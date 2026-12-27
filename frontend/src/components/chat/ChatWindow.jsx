@@ -3,7 +3,7 @@ import ImageMessageItem from "./ImageMessageItem";
 import MessageItem from "./MessageItem";
 import { formatMessageDayLabel, isSameMessageDay } from "../../utils/date";
 
-export default function ChatWindow({ room, currentUser, messages, socketConnected }) {
+export default function ChatWindow({ room, currentUser, messages, socketConnected, onBack }) {
   const messageListRef = useRef(null);
   const directTarget = room?.room_type === "direct"
     ? room.members?.find((member) => member.id !== currentUser?.id)
@@ -32,6 +32,7 @@ export default function ChatWindow({ room, currentUser, messages, socketConnecte
     <section className="chat-window">
       <div className="chat-window-header">
         <div className="chat-header-profile">
+          <button type="button" className="room-back" aria-label="채팅 목록으로" onClick={onBack}>‹</button>
           {directTarget?.profile_image ? (
             <img className="list-avatar" src={directTarget.profile_image} alt={roomTitle} />
           ) : (
