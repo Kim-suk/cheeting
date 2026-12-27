@@ -5,6 +5,8 @@ import { fetchNotifications, markNotificationsRead } from "../api/notifications"
 import { createRoom, deleteRoom, fetchRoom, fetchRooms } from "../api/rooms";
 import { uploadImage } from "../api/upload";
 import ChatRoomList from "../components/chat/ChatRoomList";
+import ChatAppearance from "../components/chat/ChatAppearance";
+import { readThemes, themeStyle } from "../utils/chatTheme";
 import Header from "../components/common/Header";
 import { useChatSocket } from "../hooks/useChatSocket";
 import { useNotifications } from "../hooks/useNotifications";
@@ -16,13 +18,25 @@ const SETTINGS_TABS = [
   { id: "security", label: "Security" },
   { id: "notifications", label: "Notifications" },
   { id: "friends", label: "Friends" },
-  { id: "chat", label: "Chat" },
+  { id: "chat", label: "채팅방 꾸미기" },
   { id: "display", label: "Display" },
   { id: "about", label: "Info" }
 ];
 
 export default function ChatPage({ currentUser, onLogoutSuccess }) {
   const [user, setUser] = useState(currentUser);
+  const themeKey = `chat.appearance.v1.${currentUser.id}`;
+  const [themes, setThemes] = useState(() => readThemes(themeKey));
+
+  function saveThemes(next) {
+    try {
+      localStorage.setItem(themeKey, JSON.stringify(next));
+      setThemes(next);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const [selectedMenu, setSelectedMenu] = useState("users");
   const [rooms, setRooms] = useState([]);
   const [activeRoomId, setActiveRoomId] = useState(null);
@@ -451,6 +465,9 @@ export default function ChatPage({ currentUser, onLogoutSuccess }) {
   }
 
   function renderSettingBody() {
+    if (settingsTab === "chat") {
+      return <ChatAppearance room={activeRoom} themes={themes} onSave={saveThemes} />;
+    }
     if (settingsTab !== "account") {
       const currentTab = SETTINGS_TABS.find((item) => item.id === settingsTab);
       return (
@@ -525,7 +542,7 @@ export default function ChatPage({ currentUser, onLogoutSuccess }) {
 
   return (
     <>
-      <main className="chat-shell">
+      <main className="chat-shell" style={themeStyle(themes[activeRoom?.id] ?? themes.all)}>
         <Header user={user} unreadCount={unreadNotificationCount} onLogout={handleLogout} />
         <div className="chat-layout">
           <ChatRoomList

@@ -89,8 +89,8 @@ export default function ChatInput({ onSend, disabled }) {
         setGifResults(Array.isArray(data.data) ? data.data : []);
       } catch (error) {
         if (!controller.signal.aborted) {
-          console.error("GIF search failed", error);
-          setGifError(error.response?.data?.detail || "GIF search could not be completed.");
+          const detail = error.response?.data?.detail;
+          setGifError(typeof detail === "string" ? detail : "GIF search could not be completed.");
           setGifResults([]);
         }
       } finally {

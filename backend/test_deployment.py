@@ -81,6 +81,65 @@ class Deployment(unittest.TestCase):
                 self.assertIn("token", result)
                 self.assertIn("access_token", self.client.get(path + "/callback", params=query).json())
 
+    def test_gif_search_and_history(self):
+        from app.api.upload import settings
+
+        c = self.client
+        accounts = []
+        for name in ("reader", "sender"):
+            r = c.post("/api/auth/signup", json={
+                "nickname": name, "email": name + "@example.org", "password": secrets.token_hex(10),
+            })
+            self.assertEqual(r.status_code, 200)
+            accounts.append(r.json())
+        reader, sender = accounts
+        receive = {"Authorization": "Bearer " + reader["access_token"]}
+        send = {"Authorization": "Bearer " + sender["access_token"]}
+        search = "/api/upload/gifs?q=welcome"
+        self.assertEqual(c.get(search).status_code, 401)
+        with patch.object(settings, "giphy_api_key", ""):
+            self.assertEqual(c.get(search, headers=send).status_code, 503)
+
+        gif = "https://media.example.org/sample.gif"
+        result = {"data": [{"id": "sample", "images": {
+            "original": {"url": gif}, "fixed_height": {"url": gif},
+        }}]}
+        request = httpx.Request("GET", "https://api.giphy.com/v1/gifs/search")
+        for status, expected in ((403, 502), (429, 429), (200, 200)):
+            response = httpx.Response(status, request=request, json=result)
+            with patch("httpx.AsyncClient.get", return_value=response) as upstream:
+                r = c.get(search, headers=send)
+                self.assertEqual(r.status_code, expected)
+                self.assertNotIn(settings.giphy_api_key, r.text)
+                self.assertEqual(upstream.call_args.kwargs["params"]["q"], "welcome")
+                self.assertEqual(upstream.call_args.kwargs["params"]["limit"], 20)
+        self.assertEqual(r.json(), result)
+        room = {"room_type": "direct", "user_ids": [reader["user"]["id"]]}
+        room_id = c.post("/api/rooms", headers=send, json=room).json()["id"]
+        path = f"/ws/chat/{room_id}?token="
+        with c.websocket_connect(path + sender["access_token"], headers={"Origin": self.origin}) as ws:
+            ws.receive_json()
+            ws.send_json({"type": "message", "message_type": "image",
+                          "image_url": r.json()["data"][0]["images"]["original"]["url"]})
+            sent = ws.receive_json()["message"]
+            self.assertEqual(sent["image_url"], gif)
+            self.assertEqual(sent["unread_count"], 1)
+
+        # Reopening a direct conversation should return the original room and saved message.
+        self.assertEqual(c.post("/api/rooms", headers=send, json=room).json()["id"], room_id)
+        history = f"/api/rooms/{room_id}/messages"
+        saved = c.get(history, headers=receive).json()["items"]
+        self.assertEqual([m["image_url"] for m in saved], [gif])
+        notices = c.get("/api/notifications", headers=receive).json()
+        self.assertEqual(notices[0]["message_id"], sent["id"])
+        self.assertFalse(notices[0]["is_read"])
+        with c.websocket_connect(path + reader["access_token"], headers={"Origin": self.origin}) as ws:
+            ws.receive_json()
+            ws.send_json({"type": "read", "message_id": sent["id"]})
+            self.assertEqual(ws.receive_json()["read_message_ids"], [sent["id"]])
+        self.assertEqual(c.get(history, headers=send).json()["items"][0]["unread_count"], 0)
+        self.assertTrue(c.get("/api/notifications", headers=receive).json()[0]["is_read"])
+
     def test_chat_and_upload(self):
         c = self.client
         for name in ("first", "second"):
