@@ -14,7 +14,7 @@ services:
         value: 3.12.8
 
       - key: FRONTEND_URL
-        value: https://realtime-chat-web-2m1n.onrender.com
+        value: https://realtime-chat-web-2mln.onrender.com
 
       - key: FRONTEND_EXTRA_URLS
         value: http://localhost:5173
