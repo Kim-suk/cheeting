@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import yaml
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import Settings
@@ -28,12 +28,41 @@ class Deployment(unittest.TestCase):
             settings = Settings(_env_file=None)
         engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
         with patch("app.core.config.get_settings", return_value=settings), patch("sqlalchemy.create_engine", return_value=engine):
-            from app.main import app, Base
+            from app.main import app
+            from app.db.database import Base
         Base.metadata.create_all(engine)
-        # Skip the PostgreSQL-only startup DDL.
-        cls.client = TestClient(app)
-        cls.addClassCleanup(cls.client.close)
-        cls.addClassCleanup(engine.dispose)
+        cls.engine = engine
+        cls.client = cls.enterClassContext(TestClient(app))
+
+    def test_startup_refuses_missing_schema_without_writes(self):
+        from app.main import app
+
+        empty = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+        self.addCleanup(empty.dispose)
+        with empty.begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+
+        @event.listens_for(empty, "before_cursor_execute")
+        def read_only(conn, cursor, statement, parameters, context, executemany):
+            self.assertIn(statement.strip().split()[0].upper(), {"SELECT", "PRAGMA"})
+
+        with patch("app.main.engine", empty), self.assertRaisesRegex(RuntimeError, "users.password_hash"):
+            with TestClient(app):
+                self.fail("An incomplete schema must prevent startup")
+
+    def test_request_failure_rolls_back_and_closes(self):
+        from app.db.session import get_db
+
+        dependency = get_db()
+        session = next(dependency)
+        session.connection().exec_driver_sql("SELECT 1")
+        with patch.object(session, "rollback", wraps=session.rollback) as rollback, \
+                patch.object(session, "close", wraps=session.close) as close:
+            with self.assertRaisesRegex(ValueError, "request failed"):
+                dependency.throw(ValueError("request failed"))
+            rollback.assert_called_once()
+            close.assert_called_once()
+        self.assertFalse(session.in_transaction())
 
     def test_config(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -152,10 +181,24 @@ class Deployment(unittest.TestCase):
         friend = c.get("/api/auth/users", headers=headers).json()[0]["id"]
         room = c.post("/api/rooms", headers=headers, json={"room_type": "direct", "user_ids": [friend]})
         path = f"/ws/chat/{room.json()['id']}?token={token}"
+        checked_out = set()
+
+        def checkout(connection, record, proxy):
+            checked_out.add(record)
+
+        def checkin(connection, record):
+            checked_out.discard(record)
+
+        for name, listener in (("checkout", checkout), ("checkin", checkin)):
+            event.listen(self.engine, name, listener)
+            self.addCleanup(event.remove, self.engine, name, listener)
+
         with c.websocket_connect(path, headers={"Origin": self.origin}) as ws:
             self.assertEqual(ws.receive_json()["type"], "presence")
+            self.assertFalse(checked_out, "Idle socket holds an authentication transaction")
             ws.send_json({"type": "message", "content": "hello"})
             self.assertEqual(ws.receive_json()["message"]["content"], "hello")
+            self.assertFalse(checked_out, "Message serialization held a connection open")
             for kind, filename, mime in (("image", "a.png", "image/png"), ("file", "a.txt", "text/plain")):
                 files = {"file": (filename, b"sample", mime)}
                 url = "/api/upload/" + kind

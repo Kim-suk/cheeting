@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_websocket_token
 from app.core.config import get_settings
-from app.db.session import SessionLocal
+from app.db.session import session_scope
 from app.services.auth_service import AuthService
 from app.services.message_service import MessageService
 from app.services.read_service import ReadService
@@ -47,45 +47,47 @@ async def chat_socket(websocket: WebSocket, room_id: int) -> None:
         await websocket.close(code=1008)
         return
 
-    db = SessionLocal()
+    # No database transaction may span socket I/O, including idle receive time.
+    token = get_websocket_token(websocket)
+    with session_scope() as db:
+        user_id = AuthService.get_current_user(db, token).id
+        RoomService.ensure_room_member(db, room_id, user_id)
+
+    await connection_manager.connect(room_id, user_id, websocket)
     try:
-        token = get_websocket_token(websocket)
-        user = AuthService.get_current_user(db, token)
-        RoomService.ensure_room_member(db, room_id, user.id)
-        await connection_manager.connect(room_id, user.id, websocket)
-        await connection_manager.broadcast(room_id, {"type": "presence", "room_id": room_id, "user_id": user.id, "status": "joined"})
+        await connection_manager.broadcast(room_id, {"type": "presence", "room_id": room_id, "user_id": user_id, "status": "joined"})
 
         while True:
             payload = await websocket.receive_json()
             event_type = payload.get("type")
 
             if event_type == "message":
-                message = MessageService.create_message(
-                    db,
-                    room_id=room_id,
-                    sender_id=user.id,
-                    content=payload.get("content"),
-                    message_type=payload.get("message_type", "text"),
-                    image_url=payload.get("image_url"),
-                    file_url=payload.get("file_url"),
-                    file_name=payload.get("file_name"),
-                    active_user_ids=connection_manager.get_active_user_ids(room_id),
-                )
-                await connection_manager.broadcast(
-                    room_id,
-                    _serialize_message(db, message, payload.get("client_message_id")),
-                )
+                with session_scope() as db:
+                    message = MessageService.create_message(
+                        db,
+                        room_id=room_id,
+                        sender_id=user_id,
+                        content=payload.get("content"),
+                        message_type=payload.get("message_type", "text"),
+                        image_url=payload.get("image_url"),
+                        file_url=payload.get("file_url"),
+                        file_name=payload.get("file_name"),
+                        active_user_ids=connection_manager.get_active_user_ids(room_id),
+                    )
+                    event = _serialize_message(db, message, payload.get("client_message_id"))
+                await connection_manager.broadcast(room_id, event)
 
             elif event_type == "read":
                 last_message_id = int(payload["message_id"])
-                affected_ids = ReadService.mark_messages_as_read(db, room_id, user.id, last_message_id)
-                MessageService.clear_room_notifications(db, user.id, room_id)
+                with session_scope() as db:
+                    affected_ids = ReadService.mark_messages_as_read(db, room_id, user_id, last_message_id)
+                    MessageService.clear_room_notifications(db, user_id, room_id)
                 await connection_manager.broadcast(
                     room_id,
                     {
                         "type": "read",
                         "room_id": room_id,
-                        "user_id": user.id,
+                        "user_id": user_id,
                         "message_id": last_message_id,
                         "read_message_ids": affected_ids,
                     },
@@ -96,8 +98,4 @@ async def chat_socket(websocket: WebSocket, room_id: int) -> None:
     except WebSocketDisconnect:
         pass
     finally:
-        try:
-            if "user" in locals():
-                connection_manager.disconnect(room_id, user.id, websocket)
-        finally:
-            db.close()
+        connection_manager.disconnect(room_id, user_id, websocket)

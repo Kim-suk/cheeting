@@ -74,7 +74,16 @@ python -m venv .venv
 
 실행 포트는 프론트엔드 `5173`, 백엔드 `8000`입니다. 백엔드는 기존처럼 `backend` 디렉터리를 작업 디렉터리로 실행합니다.
 
-기존 backend/.env의 운영 주소를 보존하려면 backend/.env.local에 두 주소와 세 Redirect URI만 예시 파일의 localhost 값으로 설정하세요. 같은 키는 프로세스 환경변수, .env.local, .env 순으로 우선합니다. DB는 별도 지정하지 않으면 기존 연결을 사용합니다. 앱 시작 시 PostgreSQL 테이블과 컬럼, 메시지 enum을 보완하므로 운영 데이터가 연결된 상태에서 로컬 테스트에 주의하세요.
+기존 backend/.env의 운영 주소를 보존하려면 backend/.env.local에 두 주소와 세 Redirect URI만 예시 파일의 localhost 값으로 설정하세요. 같은 키는 프로세스 환경변수, .env.local, .env 순으로 우선합니다. DB는 별도 지정하지 않으면 기존 연결을 사용합니다.
+
+### DB 스키마 확인과 변경
+
+API 시작 시 테이블, 컬럼, NULL 허용 여부, 필수 PostgreSQL enum 값을 읽기 전용으로 확인합니다. 검증이 실패하면 서버가 시작되지 않습니다. 재배포 시 스키마 변경 명령을 실행할 필요가 없습니다.
+
+1. `backend`에서 `python -m app.db.migrate --check`로 현재 연결 대상의 스키마를 확인합니다.
+2. 빈 개발 DB를 준비하거나 구버전 DB의 변경이 필요할 때만 대상 DB와 `app/db/migrate.py`를 검토합니다. 운영 DB 변경은 백업과 승인 후 진행합니다.
+3. 변경할 때만 `python -m app.db.migrate --apply`를 별도로 실행합니다. 새 테이블 생성과 기존 버전의 누락된 컬럼·enum 보완을 한 트랜잭션에서 수행합니다. 잠금 대기는 이 작업에서만 5초로 제한합니다. 실패하면 변경을 롤백하므로 원인을 확인한 후 다시 진행합니다.
+4. `--check` 통과 후 API를 시작합니다. Render의 빌드 및 시작 명령에는 `--apply`를 넣지 않습니다.
 
 ## 채팅방 꾸미기
 
@@ -136,7 +145,7 @@ Google은 승인된 리디렉션 URI, 카카오는 로그인 활성화 후 REST 
 
 ## 로컬 검증
 
-프로젝트 루트에서 PowerShell로 실행합니다. 테스트는 인메모리 SQLite와 모의 OAuth, Storage를 사용하며 PostgreSQL 시작 DDL을 실행하지 않습니다.
+프로젝트 루트에서 PowerShell로 실행합니다. 테스트는 인메모리 SQLite와 모의 OAuth, Storage를 사용하며 실제 FastAPI lifespan을 실행합니다.
 
 ```powershell
 Push-Location backend
@@ -158,7 +167,7 @@ Pop-Location
 - `password_hash`: 일반 로그인 사용자 비밀번호 해시
 - `is_active`: 활성 여부
 
-기존 DB를 이미 만들었다면 앱 시작 시 `users` 테이블에 `password_hash`, `is_active` 컬럼을 자동 보완합니다.
+구버전 DB에 `users.password_hash` 또는 `users.is_active`가 없다면 위의 DB 스키마 확인 및 변경 절차를 따릅니다.
 
 비밀번호는 다음 제한을 가집니다.
 
